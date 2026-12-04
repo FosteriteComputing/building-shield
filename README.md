@@ -63,12 +63,29 @@ disabled, and a controller restarted, all from an unknown laptop at 2 a.m.).
 announcements, and traffic sent to this computer. It's good for building an
 inventory, but it won't see most setting changes between other machines.
 
+## Keeping buildings separate
+
+Each building needs its own memory (controller list and alerts). Put
+`--state FOLDER` before the command:
+
+```bash
+python3 shield.py --state school pcap school.pcap --learn
+python3 shield.py --state school report
+```
+
+## Malformed messages
+
+Messages that start like BACnet but are broken or cut short are counted as
+**malformed**. The first one from each sender raises an `info` alert, because
+on a real network it can mean a faulty device or someone probing for
+weaknesses.
+
 ## Known limits of v0.1
 
 - BACnet/IP over IPv4 only. No BACnet MS/TP (serial), Modbus or vendor cloud portals yet.
-- The decoder was written to the BACnet standard and tested on generated
-  packets. **Next step: test it against real captures.** Wireshark's public
-  sample-captures page has BACnet files.
+- Tested on generated packets and one real capture (bacnet-stack-services.cap:
+  82 of 87 messages decoded; the other 5 are genuinely malformed). Test more
+  real captures from kargs.net/captures before relying on it.
 - Alerts appear in the terminal and the report. There's no email or text yet.
 
 ## Roadmap

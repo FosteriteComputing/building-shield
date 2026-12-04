@@ -60,7 +60,12 @@ RISK = {
 
 
 class DecodeError(Exception):
-    pass
+    """The bytes are not a BACnet/IP message at all."""
+
+
+class MalformedError(DecodeError):
+    """The message starts like BACnet/IP but is broken or cut short.
+    On a real network this can mean a faulty device or someone probing it."""
 
 
 def _object_id(raw4):
@@ -144,15 +149,18 @@ def decode(payload):
 
     # NPDU
     if i + 2 > len(payload) or payload[i] != 0x01:
-        raise DecodeError("bad NPDU version")
+        raise MalformedError("network header missing or wrong version")
     control = payload[i + 1]
     i += 2
-    if control & 0x20:  # destination network present
-        dlen = payload[i + 2]
-        i += 3 + dlen
-    if control & 0x08:  # source network present
-        slen = payload[i + 2]
-        i += 3 + slen
+    try:
+        if control & 0x20:  # destination network present
+            dlen = payload[i + 2]
+            i += 3 + dlen
+        if control & 0x08:  # source network present
+            slen = payload[i + 2]
+            i += 3 + slen
+    except IndexError:
+        raise MalformedError("network header cut short")
     if control & 0x20:
         i += 1  # hop count
     if control & 0x80:
@@ -160,7 +168,7 @@ def decode(payload):
 
     # APDU
     if i >= len(payload):
-        raise DecodeError("missing APDU")
+        raise MalformedError("header promises a message but none follows")
     pdu_type = payload[i] >> 4
     if pdu_type == 1:  # unconfirmed request
         service = UNCONFIRMED_SERVICES.get(payload[i + 1], f"unconfirmed-{payload[i + 1]}")

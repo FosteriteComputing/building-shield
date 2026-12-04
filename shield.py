@@ -12,6 +12,9 @@ Commands:
   python3 shield.py report                        build report.html
   python3 shield.py status                        quick summary in the terminal
 
+Add --state FOLDER before the command to keep each building separate, e.g.
+  python3 shield.py --state school pcap school.pcap --learn
+
 --learn  records what's normal (the device list) without raising
          "new device" alerts. Use it the first time you monitor a building.
 """
@@ -89,7 +92,8 @@ class Monitor:
         self.inventory = load_inventory()
         self.trusted = [ipaddress.ip_network(s, strict=False)
                         for s in config.get("trusted_sources", [])]
-        self.stats = {"packets": 0, "bacnet": 0, "undecodable": 0, "alerts": 0}
+        self.stats = {"packets": 0, "bacnet": 0, "malformed": 0, "not_bacnet": 0, "alerts": 0}
+        self.malformed_sources = set()  # alert once per sender, not on every packet
 
     def _is_trusted(self, ip):
         try:
@@ -121,8 +125,17 @@ class Monitor:
         self.stats["packets"] += 1
         try:
             msg = bacnet.decode(payload)
-        except (bacnet.DecodeError, IndexError):
-            self.stats["undecodable"] += 1
+        except (bacnet.MalformedError, IndexError) as exc:
+            self.stats["malformed"] += 1
+            if src_ip not in self.malformed_sources:
+                self.malformed_sources.add(src_ip)
+                reason = str(exc) or "message cut short"
+                self._alert(when, "info", "Malformed BACnet message",
+                            f"{reason} - possible faulty device or probing; "
+                            "further ones from this sender are counted, not alerted", src_ip)
+            return
+        except bacnet.DecodeError:
+            self.stats["not_bacnet"] += 1
             return
         self.stats["bacnet"] += 1
         service = msg.get("service")
@@ -176,7 +189,7 @@ class Monitor:
         save_inventory(self.inventory)
         s = self.stats
         print(f"\nDone: {s['packets']} packets, {s['bacnet']} BACnet messages, "
-              f"{s['undecodable']} not decodable, {s['alerts']} alerts. "
+              f"{s['malformed']} malformed, {s['not_bacnet']} not BACnet, {s['alerts']} alerts. "
               f"{len(self.inventory)} controllers in inventory.")
 
 
@@ -327,6 +340,8 @@ def status():
 
 def main():
     p = argparse.ArgumentParser(description="Passive BACnet/IP monitor")
+    p.add_argument("--state", default="state",
+                   help="folder for this building's inventory and alerts (one folder per building)")
     sub = p.add_subparsers(dest="cmd", required=True)
     pc = sub.add_parser("pcap", help="analyze a saved .pcap capture")
     pc.add_argument("file")
@@ -337,6 +352,8 @@ def main():
     sub.add_parser("status", help="print a short summary")
     args = p.parse_args()
 
+    global STATE_DIR
+    STATE_DIR = args.state
     config = load_config()
     if args.cmd == "pcap":
         monitor = Monitor(config, learn=args.learn)
